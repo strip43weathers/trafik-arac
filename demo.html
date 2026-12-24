@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Trafik İzleme Paneli — VLM Olay Doğrulama Simülasyonu</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --ok-bg: rgba(16, 185, 129, 0.16);
+      --ok-text: #34d399;
+      --ok-border: rgba(52, 211, 153, 0.4);
+      --no-bg: rgba(239, 68, 68, 0.16);
+      --no-text: #f87171;
+      --no-border: rgba(248, 113, 113, 0.4);
+      --tag-bg: rgba(59, 130, 246, 0.16);
+      --tag-text: #93c5fd;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    header {
+      background: #0b1120;
+      border-bottom: 1px solid var(--panel-border);
+      padding: 16px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+
+    .title-group h1 {
+      margin: 0;
+      font-size: 1.2rem;
+      font-weight: 600;
+    }
+
+    .title-group p {
+      margin: 2px 0 0;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .health-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 0.82rem;
+    }
+
+    .pill {
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: 999px;
+      padding: 5px 12px;
+      color: var(--muted);
+    }
+
+    .pill strong {
+      color: var(--text);
+    }
+
+    .pill.ready {
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+    }
+
+    .docs-link {
+      color: #60a5fa;
+      text-decoration: none;
+      font-weight: 500;
+      padding: 5px 10px;
+    }
+
+    .docs-link:hover {
+      text-decoration: underline;
+    }
+
+    main {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+      gap: 20px;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .card-header {
+      padding: 10px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--panel-border);
+      font-size: 0.82rem;
+      background: rgba(15, 23, 42, 0.45);
+    }
+
+    .event-id {
+      font-weight: 700;
+      color: #fbbf24;
+      letter-spacing: 0.03em;
+    }
+
+    .filename {
+      color: var(--muted);
+      max-width: 250px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .thumb-wrap {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #020617;
+      overflow: hidden;
+    }
+
+    .thumb-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .card-body {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1;
+    }
+
+    .input-label {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-bottom: -4px;
+    }
+
+    .alert-input {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--panel-border);
+      background: #0f172a;
+      color: var(--text);
+      font-size: 0.88rem;
+    }
+
+    .alert-input:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .analyze-btn {
+      width: 100%;
+      padding: 10px 14px;
+      border: none;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #ffffff;
+      font-size: 0.92rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, opacity 0.15s ease;
+    }
+
+    .analyze-btn:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    .analyze-btn:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+
+    .result-box {
+      display: none;
+      margin-top: 4px;
+      padding: 12px;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid var(--panel-border);
+      font-size: 0.86rem;
+    }
+
+    .result-box.visible {
+      display: block;
+    }
+
+    .badges-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+    }
+
+    .badge.confirmed {
+      background: var(--ok-bg);
+      color: var(--ok-text);
+      border: 1px solid var(--ok-border);
+    }
+
+    .badge.rejected {
+      background: var(--no-bg);
+      color: var(--no-text);
+      border: 1px solid var(--no-border);
+    }
+
+    .badge.type-tag {
+      background: var(--tag-bg);
+      color: var(--tag-text);
+      border: 1px solid rgba(147, 197, 253, 0.35);
+    }
+
+    .badge.conf-tag {
+      background: rgba(148, 163, 184, 0.14);
+      color: #cbd5e1;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+    }
+
+    .explanation {
+      margin: 6px 0;
+      color: var(--text);
+    }
+
+    .meta-line {
+      font-size: 0.76rem;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(51, 65, 85, 0.6);
+    }
+
+    .error-msg {
+      color: var(--no-text);
+      font-weight: 500;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title-group">
+      <h1>Trafik İzleme Paneli — VLM Analiz Simülasyonu</h1>
+      <p>Qwen2.5-VL-3B-Instruct-Traffic (4-bit NF4) &bull; İsteğe Bağlı Şüpheli Kare Doğrulama</p>
+    </div>
+    <div class="health-bar">
+      <span id="healthStatus" class="pill">Model kontrol ediliyor...</span>
+      <span id="vramStatus" class="pill">VRAM: -</span>
+      <a class="docs-link" href="/docs" target="_blank" rel="noopener">Swagger (/docs) &rarr;</a>
+    </div>
+  </header>
+
+  <main>
+    <div id="cardsGrid" class="grid"></div>
+  </main>
+
+  <script>
+    const EVENT_LABELS = {
+      normal_traffic: "Normal Trafik (normal_traffic)",
+      stopped_vehicle: "Duran Araç (stopped_vehicle)",
+      accident: "Trafik Kazası (accident)",
+      fire_smoke: "Yangın / Duman (fire_smoke)",
+      debris: "Yola Dökülme / Engel (debris)",
+      congestion: "Trafik Yoğunluğu (congestion)",
+      other: "Diğer Olay (other)"
+    };
+
+    async function refreshHealth() {
+      try {
+        const res = await fetch("/health");
+        if (!res.ok) return;
+        const data = await res.json();
+        const statusEl = document.getElementById("healthStatus");
+        const vramEl = document.getElementById("vramStatus");
+
+        if (data.model_loaded) {
+          statusEl.className = "pill ready";
+          statusEl.textContent = `Hazır • ${data.device_name}`;
+        } else {
+          statusEl.className = "pill";
+          statusEl.textContent = "Model yükleniyor...";
+        }
+
+        vramEl.innerHTML = `VRAM: <strong>${data.vram_allocated_mb} MB</strong> / ${data.vram_total_mb} MB`;
+      } catch (_) {
+        // sessiz geç
+      }
+    }
+
+    function escapeHtml(str) {
+      const div = document.createElement("div");
+      div.textContent = str ?? "";
+      return div.innerHTML;
+    }
+
+    async function loadCards() {
+      const grid = document.getElementById("cardsGrid");
+      const res = await fetch("/demo/images");
+      const items = await res.json();
+
+      if (!items.length) {
+        grid.innerHTML = "<p>test_images/ klasöründe görüntülenecek görsel bulunamadı.</p>";
+        return;
+      }
+
+      grid.innerHTML = items.map((item) => `
+        <article class="card" data-event-id="${escapeHtml(item.event_id)}" data-url="${escapeHtml(item.image_url)}" data-filename="${escapeHtml(item.filename)}">
+          <div class="card-header">
+            <span class="event-id">${escapeHtml(item.event_id)}</span>
+            <span class="filename" title="${escapeHtml(item.filename)}">${escapeHtml(item.filename)}</span>
+          </div>
+          <div class="thumb-wrap">
+            <img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.filename)}" loading="lazy" />
+          </div>
+          <div class="card-body">
+            <label class="input-label">İhbar Açıklaması (isteğe bağlı — boş bırakılırsa genel analiz yapılır)</label>
+            <input
+              type="text"
+              class="alert-input"
+              placeholder="Örn: There is a vehicle stopped on the left side of the road."
+            />
+            <button type="button" class="analyze-btn">Analiz Talep Et</button>
+            <div class="result-box"></div>
+          </div>
+        </article>
+      `).join("");
+
+      grid.querySelectorAll(".card").forEach((card) => {
+        const btn = card.querySelector(".analyze-btn");
+        btn.addEventListener("click", () => analyzeCard(card));
+      });
+    }
+
+    async function analyzeCard(card) {
+      const btn = card.querySelector(".analyze-btn");
+      const input = card.querySelector(".alert-input");
+      const resultBox = card.querySelector(".result-box");
+
+      const eventId = card.dataset.eventId;
+      const imageUrl = card.dataset.url;
+      const filename = card.dataset.filename;
+      const alertText = input.value.trim();
+
+      btn.disabled = true;
+      btn.textContent = "Analiz ediliyor...";
+      resultBox.className = "result-box visible";
+      resultBox.innerHTML = "<span>GPU kuyruğunda işleniyor, lütfen bekleyin...</span>";
+
+      try {
+        const imgResp = await fetch(imageUrl);
+        if (!imgResp.ok) {
+          throw new Error("Görsel sunucudan okunamadı.");
+        }
+        const imgBlob = await imgResp.blob();
+
+        const formData = new FormData();
+        formData.append("file", imgBlob, filename);
+        formData.append("event_id", eventId);
+        if (alertText.length > 0) {
+          formData.append("alert_description", alertText);
+        }
+
+        const apiResp = await fetch("/analyze", {
+          method: "POST",
+          body: formData
+        });
+
+        const payload = await apiResp.json();
+        if (!apiResp.ok) {
+          throw new Error(payload.detail || `HTTP ${apiResp.status}`);
+        }
+
+        const badgeClass = payload.confirmed ? "confirmed" : "rejected";
+        const badgeText = payload.confirmed ? "Onaylandı" : "Reddedildi";
+        const eventLabel = EVENT_LABELS[payload.event_type] || payload.event_type;
+        const elapsedSec = (payload.elapsed_ms / 1000).toFixed(2);
+
+        resultBox.innerHTML = `
+          <div class="badges-row">
+            <span class="badge ${badgeClass}">${escapeHtml(badgeText)}</span>
+            <span class="badge type-tag">${escapeHtml(eventLabel)}</span>
+            <span class="badge conf-tag">Güven: ${escapeHtml(payload.confidence)}</span>
+          </div>
+          <div class="explanation">${escapeHtml(payload.explanation)}</div>
+          <div class="meta-line">
+            <span>Süre: <strong>${payload.elapsed_ms.toFixed(0)} ms</strong> (${elapsedSec} sn)</span>
+            <span>${escapeHtml(payload.analyzed_at)}</span>
+          </div>
+        `;
+        refreshHealth();
+      } catch (err) {
+        resultBox.innerHTML = `<div class="error-msg">Analiz hatası: ${escapeHtml(err.message)}</div>`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Analiz Talep Et";
+      }
+    }
+
+    refreshHealth();
+    loadCards();
+    setInterval(refreshHealth, 10000);
+  </script>
+</body>
+</html>

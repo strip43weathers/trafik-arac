@@ -1,2 +1,15 @@
-ultralytics
-opencv-python
+# Qwen2.5-VL-3B-Instruct-Traffic (4-bit NF4 Çıkarım Bağımlılıkları)
+# Not: Windows + NVIDIA GPU için CUDA destekli torch/torchvision kurulumu önerilir.
+torch>=2.4.0
+torchvision>=0.19.0
+transformers>=4.50.0
+accelerate>=0.34.0
+bitsandbytes>=0.45.0
+Pillow>=10.0.0
+numpy>=1.26.0
+qwen-vl-utils>=0.0.8
+
+# FastAPI Mikroservis Bağımlılıkları
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9

@@ -1,3 +1,2 @@
-torch
-transformers
-ms-swift
+# Tek kaynak olarak proje kök dizinindeki requirements.txt kullanılır.
+-r ../requirements.txt
