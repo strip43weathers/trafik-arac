@@ -819,7 +819,7 @@ def _detect_coordinate_scale(
     if (max_x > ref_w * 1.01 or max_y > ref_h * 1.01) and max_val <= 1005.0:
         return "scale_1000", (1000, 1000)
 
-    # 5. Tam 1000 sınırına oturan koordinatlar (görüntü boyutu 1000 değilken)
+    # 5. Tam 1000 sınırına oturan koordinatlar (görüntü boyutu 1000 değilken
     if (
         source_hint != "bbox_2d_json"
         and (abs(max_x - 1000.0) < 1e-3 or abs(max_y - 1000.0) < 1e-3)

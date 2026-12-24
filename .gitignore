@@ -9,6 +9,9 @@ __pycache__/
 models/
 
 # Büyük model ve medya uzantıları
+*.jpg
+*.jpeg
+*.png
 *.safetensors
 *.bin
 *.pt
