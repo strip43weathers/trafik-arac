@@ -1,0 +1,24 @@
+# Sanal ortam ve sistem dosyaları
+.venv/
+venv/
+__pycache__/
+*.pyc
+.idea/
+
+# İndirilen dev yapay zeka modelleri ve veri setleri
+models/
+Multimodal-Intelligent-Traffic-Surveillance-Dataset-Models/
+
+# Büyük model ve medya uzantıları
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.engine
+*.mp4
+*.avi
+*.mov
+*.zip
+runs/
