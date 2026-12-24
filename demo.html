@@ -103,6 +103,103 @@
       padding: 24px;
     }
 
+    .section-title {
+      margin: 0 0 14px;
+      font-size: 1.05rem;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .section-subtitle {
+      font-size: 0.82rem;
+      font-weight: 400;
+      color: var(--muted);
+    }
+
+    .upload-section {
+      margin-bottom: 32px;
+    }
+
+    .upload-card {
+      max-width: 580px;
+    }
+
+    .dropzone {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #020617;
+      border-bottom: 1px solid var(--panel-border);
+      position: relative;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      transition: background 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .dropzone.dragover {
+      background: rgba(59, 130, 246, 0.14);
+      box-shadow: inset 0 0 0 2px var(--accent);
+    }
+
+    .dropzone-prompt {
+      text-align: center;
+      padding: 20px;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+
+    .dropzone-prompt strong {
+      display: block;
+      color: #60a5fa;
+      font-size: 0.96rem;
+      margin-bottom: 4px;
+    }
+
+    .dropzone img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #020617;
+      display: none;
+    }
+
+    .dropzone.has-image img {
+      display: block;
+    }
+
+    .dropzone.has-image .dropzone-prompt {
+      display: none;
+    }
+
+    .file-actions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.78rem;
+      color: var(--muted);
+      gap: 8px;
+    }
+
+    .clear-btn {
+      background: transparent;
+      border: 1px solid var(--panel-border);
+      color: var(--muted);
+      border-radius: 6px;
+      padding: 3px 9px;
+      font-size: 0.76rem;
+      cursor: pointer;
+    }
+
+    .clear-btn:hover {
+      color: var(--text);
+      border-color: var(--muted);
+    }
+
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
@@ -136,7 +233,7 @@
 
     .filename {
       color: var(--muted);
-      max-width: 250px;
+      max-width: 260px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -203,7 +300,11 @@
     }
 
     .analyze-btn:disabled {
-      opacity: 0.65;
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .analyze-btn.busy:disabled {
       cursor: wait;
     }
 
@@ -297,7 +398,49 @@
   </header>
 
   <main>
-    <div id="cardsGrid" class="grid"></div>
+    <section class="upload-section">
+      <h2 class="section-title">
+        Kendi Görselini Test Et
+        <span class="section-subtitle">— Bilgisayardan görsel seçin veya sürükleyip bırakın</span>
+      </h2>
+      <article class="card upload-card" id="customUploadCard">
+        <div class="card-header">
+          <span class="event-id">CUSTOM-UPLOAD</span>
+          <span class="filename" id="customFilename">Görsel seçilmedi</span>
+        </div>
+        <div class="dropzone" id="customDropzone" role="button" tabindex="0" aria-label="Görsel yükleme alanı">
+          <div class="dropzone-prompt">
+            <strong>Görsel Seç veya Sürükle &amp; Bırak</strong>
+            <span>JPG, PNG, WEBP desteklenir (Maks. 15 MB)</span>
+          </div>
+          <img id="customPreviewImg" alt="Yüklenen görsel önizlemesi" />
+        </div>
+        <input type="file" id="customFileInput" accept="image/*" hidden />
+        <div class="card-body">
+          <div class="file-actions">
+            <span id="customFileInfo">Henüz dosya yüklenmedi.</span>
+            <button type="button" class="clear-btn" id="customClearBtn" style="display: none;">Görseli Temizle</button>
+          </div>
+          <label class="input-label" for="customAlertInput">İhbar Açıklaması (isteğe bağlı — boş bırakılırsa genel analiz yapılır)</label>
+          <input
+            type="text"
+            id="customAlertInput"
+            class="alert-input"
+            placeholder="Örn: There is a vehicle stopped on the left side of the road."
+          />
+          <button type="button" class="analyze-btn" id="customAnalyzeBtn" disabled>Analiz Talep Et</button>
+          <div class="result-box" id="customResultBox"></div>
+        </div>
+      </article>
+    </section>
+
+    <section>
+      <h2 class="section-title">
+        Örnek Kamera Kayıtları
+        <span class="section-subtitle">— test_images/ klasöründeki şüpheli olay kareleri</span>
+      </h2>
+      <div id="cardsGrid" class="grid"></div>
+    </section>
   </main>
 
   <script>
@@ -337,6 +480,175 @@
       const div = document.createElement("div");
       div.textContent = str ?? "";
       return div.innerHTML;
+    }
+
+    function formatSize(bytes) {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function renderAnalysisResult(resultBox, payload) {
+      const badgeClass = payload.confirmed ? "confirmed" : "rejected";
+      const badgeText = payload.confirmed ? "Onaylandı" : "Reddedildi";
+      const eventLabel = EVENT_LABELS[payload.event_type] || payload.event_type;
+      const elapsedSec = (payload.elapsed_ms / 1000).toFixed(2);
+
+      resultBox.innerHTML = `
+        <div class="badges-row">
+          <span class="badge ${badgeClass}">${escapeHtml(badgeText)}</span>
+          <span class="badge type-tag">${escapeHtml(eventLabel)}</span>
+          <span class="badge conf-tag">Güven: ${escapeHtml(payload.confidence)}</span>
+        </div>
+        <div class="explanation">${escapeHtml(payload.explanation)}</div>
+        <div class="meta-line">
+          <span>Süre: <strong>${payload.elapsed_ms.toFixed(0)} ms</strong> (${elapsedSec} sn)</span>
+          <span>${escapeHtml(payload.analyzed_at)}</span>
+        </div>
+      `;
+    }
+
+    async function submitAnalysisRequest({ blob, filename, eventId, alertText, btn, resultBox }) {
+      btn.disabled = true;
+      btn.classList.add("busy");
+      btn.textContent = "Analiz ediliyor...";
+      resultBox.className = "result-box visible";
+      resultBox.innerHTML = "<span>GPU kuyruğunda işleniyor, lütfen bekleyin...</span>";
+
+      try {
+        const formData = new FormData();
+        formData.append("file", blob, filename);
+        formData.append("event_id", eventId);
+        if (alertText.length > 0) {
+          formData.append("alert_description", alertText);
+        }
+
+        const apiResp = await fetch("/analyze", {
+          method: "POST",
+          body: formData
+        });
+
+        const payload = await apiResp.json();
+        if (!apiResp.ok) {
+          throw new Error(payload.detail || `HTTP ${apiResp.status}`);
+        }
+
+        renderAnalysisResult(resultBox, payload);
+        refreshHealth();
+      } catch (err) {
+        resultBox.innerHTML = `<div class="error-msg">Analiz hatası: ${escapeHtml(err.message)}</div>`;
+      } finally {
+        btn.classList.remove("busy");
+        btn.disabled = false;
+        btn.textContent = "Analiz Talep Et";
+      }
+    }
+
+    function initCustomUpload() {
+      const dropzone = document.getElementById("customDropzone");
+      const fileInput = document.getElementById("customFileInput");
+      const previewImg = document.getElementById("customPreviewImg");
+      const filenameEl = document.getElementById("customFilename");
+      const fileInfoEl = document.getElementById("customFileInfo");
+      const clearBtn = document.getElementById("customClearBtn");
+      const alertInput = document.getElementById("customAlertInput");
+      const analyzeBtn = document.getElementById("customAnalyzeBtn");
+      const resultBox = document.getElementById("customResultBox");
+
+      let selectedFile = null;
+      let previewObjectUrl = null;
+      let customCounter = 1;
+
+      function setCustomFile(file) {
+        if (!file) return;
+        if (previewObjectUrl) {
+          URL.revokeObjectURL(previewObjectUrl);
+        }
+        selectedFile = file;
+        previewObjectUrl = URL.createObjectURL(file);
+        previewImg.src = previewObjectUrl;
+        dropzone.classList.add("has-image");
+        filenameEl.textContent = file.name;
+        filenameEl.title = file.name;
+        fileInfoEl.textContent = `${file.name} (${formatSize(file.size)})`;
+        clearBtn.style.display = "inline-block";
+        analyzeBtn.disabled = false;
+        resultBox.className = "result-box";
+        resultBox.innerHTML = "";
+      }
+
+      function clearCustomFile() {
+        if (previewObjectUrl) {
+          URL.revokeObjectURL(previewObjectUrl);
+          previewObjectUrl = null;
+        }
+        selectedFile = null;
+        fileInput.value = "";
+        previewImg.removeAttribute("src");
+        dropzone.classList.remove("has-image");
+        filenameEl.textContent = "Görsel seçilmedi";
+        filenameEl.title = "";
+        fileInfoEl.textContent = "Henüz dosya yüklenmedi.";
+        clearBtn.style.display = "none";
+        analyzeBtn.disabled = true;
+        resultBox.className = "result-box";
+        resultBox.innerHTML = "";
+      }
+
+      dropzone.addEventListener("click", () => fileInput.click());
+      dropzone.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          fileInput.click();
+        }
+      });
+
+      fileInput.addEventListener("change", () => {
+        if (fileInput.files && fileInput.files[0]) {
+          setCustomFile(fileInput.files[0]);
+        }
+      });
+
+      ["dragenter", "dragover"].forEach((evtName) => {
+        dropzone.addEventListener(evtName, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dropzone.classList.add("dragover");
+        });
+      });
+
+      ["dragleave", "drop"].forEach((evtName) => {
+        dropzone.addEventListener(evtName, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dropzone.classList.remove("dragover");
+        });
+      });
+
+      dropzone.addEventListener("drop", (e) => {
+        const dt = e.dataTransfer;
+        if (dt && dt.files && dt.files[0]) {
+          setCustomFile(dt.files[0]);
+        }
+      });
+
+      clearBtn.addEventListener("click", clearCustomFile);
+
+      analyzeBtn.addEventListener("click", async () => {
+        if (!selectedFile) return;
+        const eventId = `CUSTOM-${String(customCounter++).padStart(3, "0")}`;
+        await submitAnalysisRequest({
+          blob: selectedFile,
+          filename: selectedFile.name,
+          eventId,
+          alertText: alertInput.value.trim(),
+          btn: analyzeBtn,
+          resultBox
+        });
+        if (!selectedFile) {
+          analyzeBtn.disabled = true;
+        }
+      });
     }
 
     async function loadCards() {
@@ -387,11 +699,6 @@
       const filename = card.dataset.filename;
       const alertText = input.value.trim();
 
-      btn.disabled = true;
-      btn.textContent = "Analiz ediliyor...";
-      resultBox.className = "result-box visible";
-      resultBox.innerHTML = "<span>GPU kuyruğunda işleniyor, lütfen bekleyin...</span>";
-
       try {
         const imgResp = await fetch(imageUrl);
         if (!imgResp.ok) {
@@ -399,49 +706,21 @@
         }
         const imgBlob = await imgResp.blob();
 
-        const formData = new FormData();
-        formData.append("file", imgBlob, filename);
-        formData.append("event_id", eventId);
-        if (alertText.length > 0) {
-          formData.append("alert_description", alertText);
-        }
-
-        const apiResp = await fetch("/analyze", {
-          method: "POST",
-          body: formData
+        await submitAnalysisRequest({
+          blob: imgBlob,
+          filename,
+          eventId,
+          alertText,
+          btn,
+          resultBox
         });
-
-        const payload = await apiResp.json();
-        if (!apiResp.ok) {
-          throw new Error(payload.detail || `HTTP ${apiResp.status}`);
-        }
-
-        const badgeClass = payload.confirmed ? "confirmed" : "rejected";
-        const badgeText = payload.confirmed ? "Onaylandı" : "Reddedildi";
-        const eventLabel = EVENT_LABELS[payload.event_type] || payload.event_type;
-        const elapsedSec = (payload.elapsed_ms / 1000).toFixed(2);
-
-        resultBox.innerHTML = `
-          <div class="badges-row">
-            <span class="badge ${badgeClass}">${escapeHtml(badgeText)}</span>
-            <span class="badge type-tag">${escapeHtml(eventLabel)}</span>
-            <span class="badge conf-tag">Güven: ${escapeHtml(payload.confidence)}</span>
-          </div>
-          <div class="explanation">${escapeHtml(payload.explanation)}</div>
-          <div class="meta-line">
-            <span>Süre: <strong>${payload.elapsed_ms.toFixed(0)} ms</strong> (${elapsedSec} sn)</span>
-            <span>${escapeHtml(payload.analyzed_at)}</span>
-          </div>
-        `;
-        refreshHealth();
       } catch (err) {
+        resultBox.className = "result-box visible";
         resultBox.innerHTML = `<div class="error-msg">Analiz hatası: ${escapeHtml(err.message)}</div>`;
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Analiz Talep Et";
       }
     }
 
+    initCustomUpload();
     refreshHealth();
     loadCards();
     setInterval(refreshHealth, 10000);

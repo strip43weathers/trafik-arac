@@ -142,16 +142,18 @@ def _coerce_bool(value: Any) -> Optional[bool]:
 
 
 def _infer_event_type_from_text(text: str, default_type: str = "other") -> str:
-    lowered = text.lower()
+    lowered = text.strip().lower()
 
     # Cümle açıkça olay olmadığını / normal trafiği ifade ediyorsa yanlış pozitif anahtar kelime eşleşmesini önle
+    leading_affirm = bool(re.match(r"^(yes\b|correct\b|true\b|confirmed\b|evet\b)", lowered))
     negated_only = bool(
-        re.search(
+        not leading_affirm
+        and re.search(
             r"\b(no signs? of|does not show any|no indication of|without any|nothing abnormal|traffic is normal|flowing normally|moving smoothly)\b",
             lowered,
         )
         and not re.search(
-            r"\b(there is a|shows a|parked on|stopped on|spilled|blocking)\b",
+            r"\b(there is a|shows a|parked on|stopped on|spilled|blocking|visible|detected)\b",
             lowered,
         )
     )
@@ -324,24 +326,31 @@ def _parse_verification_output(
             elif confirmed_val is None:
                 confirmed_val = False
         else:
-            # İhbar doğrulama modu: açıklama net bir şekilde ihbarı reddediyorsa çelişkiyi düzelt
-            explicit_denial = bool(
+            # İhbar doğrulama modu:
+            # 1) Sadece cümle başı açıkça olumsuzsa mevcut confirmed_val değerini False olarak ez.
+            # 2) re.search tabanlı ret kalıplarını yalnızca confirmed_val is None ise (ve cümle başı olumlu değilse) devreye al.
+            leading_denial = bool(
                 re.match(r"^(no\b|incorrect\b|false\b|hayır\b|hayir\b)", exp_lower)
-                or re.search(
+            )
+            leading_affirm = bool(
+                re.match(r"^(yes\b|correct\b|true\b|confirmed\b|evet\b)", exp_lower)
+            )
+            body_denial = bool(
+                re.search(
                     r"\b(does not show any|no indication of|no signs? of|not visible|no accident|no crash|no fire|no congestion)\b",
                     exp_lower,
                 )
             )
-            explicit_affirm = bool(
-                re.match(r"^(yes\b|correct\b|true\b|confirmed\b|evet\b)", exp_lower)
-            )
 
-            if explicit_denial:
+            if leading_denial:
                 confirmed_val = False
-            elif explicit_affirm and confirmed_val is None:
-                confirmed_val = True
             elif confirmed_val is None:
-                confirmed_val = _infer_confirmation_from_prose(explanation_val)[0]
+                if leading_affirm:
+                    confirmed_val = True
+                elif body_denial:
+                    confirmed_val = False
+                else:
+                    confirmed_val = _infer_confirmation_from_prose(explanation_val)[0]
 
             default_evt = "other" if confirmed_val else "normal_traffic"
             event_type_val = _normalize_event_type(

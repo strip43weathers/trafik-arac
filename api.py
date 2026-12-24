@@ -2,9 +2,12 @@ import asyncio
 import base64
 import binascii
 import gc
+import importlib
 import io
+import logging
 import os
 import sys
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,11 +31,19 @@ DEMO_HTML_PATH = PROJECT_ROOT / "demo.html"
 if str(INFERENCE_DIR) not in sys.path:
     sys.path.insert(0, str(INFERENCE_DIR))
 
-import importlib
-
 _inference_mod = importlib.import_module("inference")
 DEFAULT_RELATIVE_MODEL_PATH: Path = _inference_mod.DEFAULT_RELATIVE_MODEL_PATH
 Qwen2_5VL = _inference_mod.Qwen2_5VL
+
+logger = logging.getLogger("staj4.api")
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(
+        logging.Formatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s")
+    )
+    logger.addHandler(_handler)
+logger.setLevel(logging.INFO)
+logger.propagate = False
 
 EventTypeLiteral = Literal[
     "normal_traffic",
@@ -64,29 +75,112 @@ class Base64AnalyzeRequest(BaseModel):
     max_new_tokens: int = Field(default=128, ge=16, le=1024)
 
 
-def _decode_image_bytes(raw_bytes: bytes) -> Image.Image:
+def _get_cors_settings() -> tuple[list[str], bool]:
+    """
+    CORS_ORIGINS ortam değişkenini (virgülle ayrılmış, varsayılan '*') okur.
+    Wildcard ('*') varsa allow_credentials=False, açık origin listesi varsa True döner.
+    """
+    raw_origins = os.getenv("CORS_ORIGINS", "*").strip()
+    origins = [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
+    if not origins or "*" in origins:
+        return ["*"], False
+    return origins, True
+
+
+def _get_max_image_limit() -> tuple[float, int]:
+    """MAX_IMAGE_SIZE_MB ortam değişkeninden (varsayılan 15 MB) bayt sınırını hesaplar."""
+    raw_mb = os.getenv("MAX_IMAGE_SIZE_MB", "15").strip()
+    try:
+        max_mb = float(raw_mb)
+        if max_mb <= 0:
+            max_mb = 15.0
+    except ValueError:
+        max_mb = 15.0
+    return max_mb, int(max_mb * 1024 * 1024)
+
+
+def _enforce_image_size_limit(
+    size_bytes: int,
+    endpoint_name: str,
+    event_id: Optional[str],
+) -> None:
+    max_mb, max_bytes = _get_max_image_limit()
+    if size_bytes > max_bytes:
+        size_kb = size_bytes / 1024.0
+        logger.warning(
+            "Görsel boyut sınırı aşıldı (413) | endpoint=%s | event_id=%s | size=%.1f KB | limit=%.2f MB",
+            endpoint_name,
+            event_id or "-",
+            size_kb,
+            max_mb,
+        )
+        raise HTTPException(
+            status_code=413,
+            detail=f"Görsel boyutu izin verilen maksimum sınırı ({max_mb:g} MB) aşıyor.",
+        )
+
+
+def _decode_image_bytes(
+    raw_bytes: bytes,
+    endpoint_name: str,
+    event_id: Optional[str],
+) -> Image.Image:
     """Ham bayt dizisini diske yazmadan RGB PIL.Image nesnesine dönüştürür; bozuksa 400 fırlatır."""
     if not raw_bytes:
+        logger.warning(
+            "Boş görsel verisi (400) | endpoint=%s | event_id=%s",
+            endpoint_name,
+            event_id or "-",
+        )
         raise HTTPException(status_code=400, detail="Görsel verisi boş.")
+
+    _enforce_image_size_limit(len(raw_bytes), endpoint_name=endpoint_name, event_id=event_id)
+
     try:
         with Image.open(io.BytesIO(raw_bytes)) as img:
             img.load()
             return img.convert("RGB")
     except (UnidentifiedImageError, OSError, ValueError, SyntaxError) as exc:
+        logger.warning(
+            "Geçersiz/bozuk görsel (400) | endpoint=%s | event_id=%s | size=%.1f KB | error=%s",
+            endpoint_name,
+            event_id or "-",
+            len(raw_bytes) / 1024.0,
+            exc,
+        )
         raise HTTPException(
             status_code=400,
             detail=f"Geçersiz veya bozuk görsel verisi: {exc}",
         ) from exc
 
 
-def _decode_base64_image(image_base64: str) -> Image.Image:
-    """Data-URI veya düz Base64 metnini çözüp PIL.Image olarak döndürür; hatalıysa 400 fırlatır."""
+def _decode_base64_image(
+    image_base64: str,
+    endpoint_name: str,
+    event_id: Optional[str],
+) -> tuple[Image.Image, int]:
+    """Data-URI veya düz Base64 metnini çözüp (PIL.Image, byte_uzunluğu) döndürür."""
     payload = image_base64.strip()
     if not payload:
+        logger.warning(
+            "Boş Base64 alanı (400) | endpoint=%s | event_id=%s",
+            endpoint_name,
+            event_id or "-",
+        )
         raise HTTPException(status_code=400, detail="image_base64 alanı boş olamaz.")
 
     if payload.startswith("data:") and "," in payload:
         payload = payload.split(",", 1)[1].strip()
+
+    _, max_bytes = _get_max_image_limit()
+    compact_len = len(payload) - payload.count("\n") - payload.count("\r") - payload.count(" ")
+    approx_decoded_bytes = (compact_len * 3) // 4
+    if approx_decoded_bytes > max_bytes + 64:
+        _enforce_image_size_limit(
+            approx_decoded_bytes,
+            endpoint_name=endpoint_name,
+            event_id=event_id,
+        )
 
     try:
         raw_bytes = base64.b64decode(payload, validate=True)
@@ -94,12 +188,23 @@ def _decode_base64_image(image_base64: str) -> Image.Image:
         try:
             raw_bytes = base64.b64decode(payload, validate=False)
         except (binascii.Error, ValueError) as exc:
+            logger.warning(
+                "Geçersiz Base64 kodlaması (400) | endpoint=%s | event_id=%s | error=%s",
+                endpoint_name,
+                event_id or "-",
+                exc,
+            )
             raise HTTPException(
                 status_code=400,
                 detail=f"Geçersiz Base64 görsel kodlaması: {exc}",
             ) from exc
 
-    return _decode_image_bytes(raw_bytes)
+    pil_image = _decode_image_bytes(
+        raw_bytes,
+        endpoint_name=endpoint_name,
+        event_id=event_id,
+    )
+    return pil_image, len(raw_bytes)
 
 
 def _validate_inference_params(max_width: int, max_height: int, max_new_tokens: int) -> None:
@@ -122,6 +227,18 @@ async def lifespan(app: FastAPI):
 
     model_path = os.getenv("VLM_MODEL_PATH", str(PROJECT_ROOT / DEFAULT_RELATIVE_MODEL_PATH))
     device_map = os.getenv("VLM_DEVICE", "cuda:0")
+    cors_origins, cors_creds = _get_cors_settings()
+    max_mb, _ = _get_max_image_limit()
+
+    logger.info(
+        "VLM modeli yükleniyor | model_path=%s | device=%s | max_image_mb=%g | cors_origins=%s | allow_credentials=%s",
+        model_path,
+        device_map,
+        max_mb,
+        cors_origins,
+        cors_creds,
+    )
+    load_t0 = time.perf_counter()
 
     def _load_model() -> Any:
         return Qwen2_5VL(
@@ -132,6 +249,18 @@ async def lifespan(app: FastAPI):
 
     vlm_instance = await run_in_threadpool(_load_model)
     app.state.vlm = vlm_instance
+    load_sec = time.perf_counter() - load_t0
+
+    vram_mb = (
+        round(torch.cuda.memory_allocated() / (1024 * 1024), 2)
+        if torch.cuda.is_available()
+        else 0.0
+    )
+    logger.info(
+        "VLM modeli hazır | load_time=%.2f sn | vram_allocated=%.2f MB",
+        load_sec,
+        vram_mb,
+    )
 
     try:
         yield
@@ -140,6 +269,7 @@ async def lifespan(app: FastAPI):
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+        logger.info("Servis kapatıldı, VLM modeli ve CUDA önbelleği temizlendi.")
 
 
 app = FastAPI(
@@ -149,11 +279,14 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_CORS_ORIGINS, _CORS_ALLOW_CREDENTIALS = _get_cors_settings()
+
+
 def _build_cors_middleware(asgi_app: ASGIApp) -> ASGIApp:
     return CORSMiddleware(
         asgi_app,
-        allow_origins=["*"],
-        allow_credentials=True,
+        allow_origins=_CORS_ORIGINS,
+        allow_credentials=_CORS_ALLOW_CREDENTIALS,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -171,15 +304,24 @@ if TEST_IMAGES_DIR.exists():
 
 async def _execute_analysis(
     request: Request,
+    endpoint_name: str,
     pil_image: Image.Image,
+    image_size_bytes: int,
     event_id: Optional[str],
     alert_description: Optional[str],
     max_width: int,
     max_height: int,
     max_new_tokens: int,
 ) -> AnalyzeResponse:
+    size_kb = image_size_bytes / 1024.0
     vlm: Optional[Qwen2_5VL] = getattr(request.app.state, "vlm", None)
     if vlm is None:
+        logger.error(
+            "Model hazır değil (503) | endpoint=%s | event_id=%s | size=%.1f KB",
+            endpoint_name,
+            event_id or "-",
+            size_kb,
+        )
         raise HTTPException(status_code=503, detail="VLM modeli henüz hazır değil.")
 
     def _run_verify() -> dict[str, Any]:
@@ -193,11 +335,21 @@ async def _execute_analysis(
         )
 
     gpu_lock: asyncio.Lock = request.app.state.gpu_lock
-    async with gpu_lock:
-        result: dict[str, Any] = await run_in_threadpool(_run_verify)
+    try:
+        async with gpu_lock:
+            result: dict[str, Any] = await run_in_threadpool(_run_verify)
+    except Exception as exc:
+        logger.exception(
+            "Çıkarım hatası (500) | endpoint=%s | event_id=%s | size=%.1f KB | error=%s",
+            endpoint_name,
+            event_id or "-",
+            size_kb,
+            exc,
+        )
+        raise
 
     analyzed_at = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
-    return AnalyzeResponse(
+    response = AnalyzeResponse(
         event_id=event_id,
         confirmed=bool(result["confirmed"]),
         event_type=result["event_type"],
@@ -206,6 +358,17 @@ async def _execute_analysis(
         elapsed_ms=float(result["elapsed_ms"]),
         analyzed_at=analyzed_at,
     )
+    logger.info(
+        "Analiz tamamlandı | endpoint=%s | event_id=%s | size=%.1f KB | confirmed=%s | event_type=%s | confidence=%s | elapsed_ms=%.2f",
+        endpoint_name,
+        event_id or "-",
+        size_kb,
+        response.confirmed,
+        response.event_type,
+        response.confidence,
+        response.elapsed_ms,
+    )
+    return response
 
 
 @app.get("/health")
@@ -213,6 +376,7 @@ async def health_check(request: Request) -> dict[str, Any]:
     vlm: Optional[Qwen2_5VL] = getattr(request.app.state, "vlm", None)
     gpu_lock: Optional[asyncio.Lock] = getattr(request.app.state, "gpu_lock", None)
     cuda_ok = torch.cuda.is_available()
+    max_mb, _ = _get_max_image_limit()
 
     device_name = "CPU"
     vram_allocated_mb = 0.0
@@ -238,6 +402,7 @@ async def health_check(request: Request) -> dict[str, Any]:
         "vram_allocated_mb": vram_allocated_mb,
         "vram_reserved_mb": vram_reserved_mb,
         "vram_total_mb": vram_total_mb,
+        "max_image_size_mb": max_mb,
         "gpu_busy": gpu_lock.locked() if gpu_lock is not None else False,
     }
 
@@ -252,13 +417,23 @@ async def analyze_upload(
     max_height: int = Form(default=720),
     max_new_tokens: int = Form(default=128),
 ) -> AnalyzeResponse:
+    endpoint_name = "POST /analyze"
     _validate_inference_params(max_width, max_height, max_new_tokens)
-    raw_bytes = await file.read()
-    pil_image = _decode_image_bytes(raw_bytes)
+
+    _, max_bytes = _get_max_image_limit()
+    raw_bytes = await file.read(max_bytes + 1)
+    _enforce_image_size_limit(len(raw_bytes), endpoint_name=endpoint_name, event_id=event_id)
+    pil_image = _decode_image_bytes(
+        raw_bytes,
+        endpoint_name=endpoint_name,
+        event_id=event_id,
+    )
 
     return await _execute_analysis(
         request=request,
+        endpoint_name=endpoint_name,
         pil_image=pil_image,
+        image_size_bytes=len(raw_bytes),
         event_id=event_id,
         alert_description=alert_description,
         max_width=max_width,
@@ -272,11 +447,18 @@ async def analyze_base64(
     request: Request,
     payload: Base64AnalyzeRequest,
 ) -> AnalyzeResponse:
-    pil_image = _decode_base64_image(payload.image_base64)
+    endpoint_name = "POST /analyze/base64"
+    pil_image, image_size_bytes = _decode_base64_image(
+        payload.image_base64,
+        endpoint_name=endpoint_name,
+        event_id=payload.event_id,
+    )
 
     return await _execute_analysis(
         request=request,
+        endpoint_name=endpoint_name,
         pil_image=pil_image,
+        image_size_bytes=image_size_bytes,
         event_id=payload.event_id,
         alert_description=payload.alert_description,
         max_width=payload.max_width,
