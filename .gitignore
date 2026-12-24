@@ -7,7 +7,6 @@ __pycache__/
 
 # İndirilen dev yapay zeka modelleri ve veri setleri
 models/
-Multimodal-Intelligent-Traffic-Surveillance-Dataset-Models/
 
 # Büyük model ve medya uzantıları
 *.safetensors
